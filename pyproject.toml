@@ -1,7 +1,7 @@
 [project]
 name = "umbra-nodes"
 description = "Umbra Studio custom nodes for ComfyUI metadata saving, Power Prompter integration, and workflow bridge support."
-version = "0.1.0"
+version = "0.1.1"
 license = { file = "LICENSE" }
 requires-python = ">=3.10"
 dependencies = []

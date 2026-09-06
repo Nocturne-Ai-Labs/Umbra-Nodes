@@ -28,6 +28,27 @@ it never enlarges an already-smaller model output a second time.
 
 ## Umbra UI Dependencies
 
+### Legacy Anima LoRAs on Anima 2.9B
+
+The Power Prompter and A1111 LoRA Syntax nodes automatically remap original
+28-block Anima LoRAs when the connected model is a 40-block Anima model.
+This uses the layer positions recorded in the
+[official expansion manifest](https://huggingface.co/Gazingstars123/Anima-2.9B/blob/main/expand_manifest.json).
+Existing model/CLIP strengths and prompt syntax remain unchanged. Text-encoder
+and LLM-adapter keys are not reindexed. No conversion files are written and no
+global ComfyUI loader patch is installed.
+
+Native 2.9B and already-converted LoRAs pass through. Automatic legacy detection
+requires coverage of all 28 original blocks. Partial-layer LoRAs whose original
+architecture cannot be determined are rejected with an actionable error. Other
+model families and ordinary 28-block Anima retain their existing loading path.
+Remapping corrects layer correspondence; it does not guarantee identical visual
+results to the original Anima model, or compatibility with every LoRA variant.
+
+After installing a release containing this change, restart ComfyUI. Umbra Studio
+installs/updates this package through its existing custom-node installer; a
+Studio-only update does not replace an older installed Umbra Nodes checkout.
+
 The image detailer requires ComfyUI Impact Pack and Impact Subpack. Its balanced
 profile currently expects these model files in the normal ComfyUI model folders:
 

@@ -27,6 +27,7 @@ import torch
 import comfy.sd
 import comfy.utils as comfy_utils
 import comfy.model_management as model_management
+from .anima_lora_compat import AnimaLoraCompatibilityError, prepare_anima_lora
 
 from .detailer_sampling import (
     DETAILER_SAMPLING_PROVIDER_TYPE,
@@ -1264,6 +1265,8 @@ class UmbraLabSaveImage:
                 "cfg": ("FLOAT", {"default": 7.0, "min": 0.0, "max": 100.0, "step": 0.1}),
                 "sampler_name": ("STRING", {"default": "euler"}),
                 "scheduler": ("STRING", {"default": "normal"}),
+                "output_format": (["png", "jpeg", "webp"], {"default": "png"}),
+                "output_quality": ("INT", {"default": 90, "min": 1, "max": 100, "step": 1}),
             },
             "hidden": {
                 "prompt": "PROMPT",
@@ -1282,7 +1285,8 @@ class UmbraLabSaveImage:
                     save_to_set_subfolder=False, set_subfolder="",
                     save_set_to_style_subfolder="",
                     model_name="", seed=0, steps=20, cfg=7.0,
-                    sampler_name="euler", scheduler="normal", prompt=None, unique_id=None,
+                    sampler_name="euler", scheduler="normal", output_format="png", output_quality=90,
+                    prompt=None, unique_id=None,
                     extra_pnginfo=None, **kwargs):
         
         # Accept both text-style prompts and CONDITIONING-style inputs for compatibility.
@@ -1314,6 +1318,11 @@ class UmbraLabSaveImage:
             image_sampler = str(_value_for_index(sampler_name, batch_index, "euler") or "euler")
             image_scheduler = str(_value_for_index(scheduler, batch_index, "normal") or "normal")
             image_model_name = str(_value_for_index(model_name, batch_index, "") or "")
+            image_output_format = str(_value_for_index(output_format, batch_index, "png") or "png").strip().lower()
+            if image_output_format not in {"png", "jpeg", "webp"}:
+                image_output_format = "png"
+            image_output_quality = _to_int(_value_for_index(output_quality, batch_index, 90), default=90, minimum=1)
+            image_output_quality = min(100, image_output_quality)
 
             # Convert tensor to PIL Image
             i = 255. * image.cpu().numpy()
@@ -1365,9 +1374,22 @@ class UmbraLabSaveImage:
             metadata.add_text("civitai_metadata", _safe_json_dumps(civitai_payload))
             
             # Save image
-            file = f"{filename}_{counter:05}_.png"
+            file_extension = "jpg" if image_output_format == "jpeg" else image_output_format
+            file = f"{filename}_{counter:05}_.{file_extension}"
             saved_path = os.path.join(full_output_folder, file)
-            img.save(saved_path, pnginfo=metadata, compress_level=self.compress_level)
+            if image_output_format == "jpeg":
+                if img.mode != "RGB":
+                    flattened = Image.new("RGB", img.size, (255, 255, 255))
+                    if "A" in img.getbands():
+                        flattened.paste(img, mask=img.getchannel("A"))
+                    else:
+                        flattened.paste(img.convert("RGB"))
+                    img = flattened
+                img.save(saved_path, format="JPEG", quality=image_output_quality, optimize=True, subsampling=0)
+            elif image_output_format == "webp":
+                img.save(saved_path, format="WEBP", quality=image_output_quality, method=6)
+            else:
+                img.save(saved_path, format="PNG", pnginfo=metadata, compress_level=self.compress_level)
 
             preview_file, preview_subfolder, preview_type = create_temp_preview_copy(saved_path, "umbra_img")
             results.append({
@@ -1812,7 +1834,7 @@ class UmbraA1111LoraSyntax:
                 continue
 
             try:
-                lora_state = _load_lora_state(resolved_filename)
+                lora_state = prepare_anima_lora(updated_model, _load_lora_state(resolved_filename))
                 updated_model, updated_clip = comfy.sd.load_lora_for_models(
                     updated_model,
                     updated_clip,
@@ -1821,7 +1843,7 @@ class UmbraA1111LoraSyntax:
                     float(tag["strength_clip"]),
                 )
             except Exception as error:
-                if _to_bool(strict_mode, default=False):
+                if isinstance(error, AnimaLoraCompatibilityError) or _to_bool(strict_mode, default=False):
                     raise
                 logger.warn(f"Failed to apply LoRA '{requested_name}': {error}")
 
@@ -3006,7 +3028,7 @@ class UmbraPowerPrompter:
                 missing.append(requested_name)
                 continue
             try:
-                lora_state = _load_lora_state(resolved_filename)
+                lora_state = prepare_anima_lora(updated_model, _load_lora_state(resolved_filename))
                 updated_model, updated_clip = comfy.sd.load_lora_for_models(
                     updated_model,
                     updated_clip,
@@ -3015,6 +3037,8 @@ class UmbraPowerPrompter:
                     _to_float(tag.get("strength_clip"), default=_to_float(tag.get("strength_model"), default=1.0)),
                 )
             except Exception as error:
+                if isinstance(error, AnimaLoraCompatibilityError):
+                    raise
                 logger.warn(f"Failed to apply LoRA '{requested_name}' in UmbraPowerPrompter: {error}")
         if missing:
             logger.warn(f"Missing LoRA(s) in UmbraPowerPrompter: {', '.join(missing)}")
